@@ -114,6 +114,7 @@
       <div class="time-display">
         <span class="time-clock" id="timeClock">--:--</span>
         <span class="time-relative" id="timeRelative">Chargement...</span>
+        <span class="load-progress hidden" id="loadProgress"></span>
       </div>
       <div class="speed-selector">
         <button class="speed-btn active" data-speed="1">1x</button>
@@ -124,8 +125,11 @@
 
     <!-- Timeline Slider -->
     <div class="slider-container">
-      <input type="range" id="timelineSlider" min="0" max="0" value="0" step="1" aria-label="Ligne du temps radar">
-      <div class="slider-ticks" id="sliderTicks"></div>
+      <div class="slider-track-bg"></div>
+      <div class="slider-active-wrapper" id="sliderActiveWrapper">
+        <input type="range" id="timelineSlider" min="0" max="0" value="0" step="1" aria-label="Ligne du temps radar">
+        <div class="slider-ticks" id="sliderTicks"></div>
+      </div>
     </div>
 
     <!-- Playback Controls -->

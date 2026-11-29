@@ -19,6 +19,8 @@
   --success-color: #22c55e;
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
+  --slider-track-bg: rgba(255, 255, 255, 0.08);
+  --slider-loaded-bg: rgba(56, 189, 248, 0.35);
 
   /* Spacing & Sizes */
   --radius-lg: 20px;
@@ -35,6 +37,8 @@ body.light-theme {
   --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.12);
   --text-main: #0f172a;
   --text-muted: #64748b;
+  --slider-track-bg: rgba(15, 23, 42, 0.1);
+  --slider-loaded-bg: rgba(2, 132, 199, 0.35);
 }
 
 * {
@@ -338,6 +342,7 @@ html, body {
 .time-display {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -353,6 +358,22 @@ html, body {
   font-size: 0.85rem;
   color: var(--primary-accent);
   font-weight: 500;
+}
+
+.load-progress {
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--primary-accent);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  padding: 2px 8px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+#refreshBtn.loading svg {
+  animation: spin 1s linear infinite;
 }
 
 .speed-selector {
@@ -387,6 +408,31 @@ html, body {
   width: 100%;
   display: flex;
   flex-direction: column;
+  padding-top: 6px;
+}
+
+.slider-track-bg {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--slider-track-bg);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.slider-active-wrapper {
+  position: relative;
+  z-index: 1;
+  margin-left: auto;
+  width: 20px;
+  min-width: 20px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  transition: width 0.25s ease-out;
 }
 
 #timelineSlider {
@@ -394,8 +440,10 @@ html, body {
   appearance: none;
   width: 100%;
   height: 8px;
+  margin: 0;
+  display: block;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--slider-loaded-bg);
   outline: none;
   cursor: pointer;
   transition: background 0.2s ease;
@@ -416,6 +464,58 @@ html, body {
 #timelineSlider::-webkit-slider-thumb:hover {
   transform: scale(1.2);
   background: #7dd3fc;
+}
+
+#timelineSlider::-moz-range-track {
+  background: transparent;
+  border: none;
+  height: 8px;
+}
+
+#timelineSlider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: var(--primary-accent);
+  box-shadow: 0 0 10px var(--primary-accent-glow);
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+#timelineSlider::-moz-range-thumb:hover {
+  transform: scale(1.2);
+  background: #7dd3fc;
+}
+
+.slider-ticks {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 8px 8px 0 8px;
+  min-height: 12px;
+  pointer-events: none;
+}
+
+.slider-ticks.single-tick {
+  justify-content: center;
+  padding: 8px 0 0 0;
+}
+
+.tick-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.55;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.tick-dot.active {
+  background: var(--primary-accent);
+  opacity: 1;
+  transform: scale(1.4);
 }
 
 .controls-row {

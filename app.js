@@ -16,7 +16,10 @@
     [-5.50, 41.30]  // bas-gauche
   ];
 
-  const FRAME_COUNT = 12; // 12 trames (1h de recul)
+  const FRAME_COUNT = 20; // 20 trames (5h de recul à raison d'une image toutes les 15 min)
+  const FRAME_STEP_MINUTES = 15; // Intervalle de publication du serveur
+  const MAX_CANDIDATE_ATTEMPTS = FRAME_COUNT + 2; // Marge si le créneau le plus récent n'est pas encore publié
+  const IMAGE_LOAD_TIMEOUT_MS = 10000; // Timeout par image pour ne pas bloquer le chargement séquentiel
   const FRAME_INTERVAL_MS = 1000; // 1 seconde par trame par défaut
 
   // MapLibre Base Style avec calques sombre et clair combinés
@@ -65,9 +68,12 @@
   let playbackSpeed = 1;
   let currentTheme = 'dark';
   let isMapLoaded = false;
+  let currentLoadId = 0;
 
   // --- DOM ELEMENTS ---
   const elTimelineSlider = document.getElementById('timelineSlider');
+  const elSliderActiveWrapper = document.getElementById('sliderActiveWrapper');
+  const elLoadProgress = document.getElementById('loadProgress');
   const elPlayBtn = document.getElementById('playBtn');
   const elPlayIcon = document.getElementById('playIcon');
   const elPauseIcon = document.getElementById('pauseIcon');
@@ -271,56 +277,66 @@
   }
 
   async function loadRadarData() {
-    updateLoadingStatus('Recherche des images radar en parallèle...');
-    
+    const loadId = ++currentLoadId;
+    frames = [];
+    currentIndex = 0;
+    if (elRefreshBtn) elRefreshBtn.classList.add('loading');
+    updateTimelineUI(true);
+    updateLoadingStatus('Recherche de la dernière image radar...');
+
     // Récupération dynamique des limites binaire du serveur
     await fetchMetadataBounds();
+    if (loadId !== currentLoadId) return;
 
-    // Génération des candidats d'horodatages (du plus récent au plus ancien pour un affichage immédiat)
-    const candidateFiles = getRadarFileCandidates(8); // 8 trames comme sur l'app Android
-    const candidateFilesReversed = [...candidateFiles].reverse(); // Du plus récent au plus ancien
+    if (isMapLoaded) {
+      setupRadarBoundsBox();
+    }
 
-    let firstFrameLoaded = false;
-    const validFramesMap = new Map();
+    // Génération des candidats (du plus récent au plus ancien, toutes les 15 min)
+    const candidateFiles = getRadarFileCandidates(MAX_CANDIDATE_ATTEMPTS);
 
-    // Lancement de tous les téléchargements en parallèle (Promise.all)
-    const loadPromises = candidateFilesReversed.map(async (file) => {
+    // Téléchargement séquentiel du plus récent vers le plus ancien
+    for (const file of candidateFiles) {
+      if (loadId !== currentLoadId) return;
+      if (frames.length >= FRAME_COUNT) break;
+
+      if (frames.length === 0) {
+        updateLoadingStatus(`Chargement de l'image radar (${file.timeStr})...`);
+      }
+
       const isValid = await testAndPreloadImage(file.url);
-      if (isValid) {
-        validFramesMap.set(file.url, file);
+      if (loadId !== currentLoadId) return;
 
-        // Dès que la trame la plus récente est disponible, on l'affiche immédiatement !
-        if (!firstFrameLoaded) {
-          firstFrameLoaded = true;
-          frames = [file];
+      if (isValid) {
+        if (frames.length === 0) {
+          // Première image (la plus récente) : affichage immédiat
+          frames.push(file);
           currentIndex = 0;
-          elTimelineSlider.max = 0;
-          elTimelineSlider.value = 0;
+          updateTimelineUI(true);
           displayFrame(0);
           checkInitComplete();
+        } else {
+          // Images suivantes (plus anciennes) : ajout au début pour conserver l'ordre chronologique
+          frames.unshift(file);
+          currentIndex += 1; // Maintient l'utilisateur sur la même trame sans saut visuel
+          updateTimelineUI(true);
         }
       }
-    });
+    }
 
-    // Attendre la fin du chargement parallèle complet en arrière-plan
-    await Promise.all(loadPromises);
+    if (loadId !== currentLoadId) return;
+    if (elRefreshBtn) elRefreshBtn.classList.remove('loading');
 
-    // Reconstituer la liste complète des trames valides dans l'ordre chronologique
-    const allValid = candidateFiles.filter(f => validFramesMap.has(f.url));
-    if (allValid.length > 0) {
-      frames = allValid;
-      currentIndex = frames.length - 1;
-
-      elTimelineSlider.max = frames.length - 1;
-      elTimelineSlider.value = currentIndex;
-
-      renderSliderTicks();
-      displayFrame(currentIndex);
+    if (frames.length > 0) {
+      updateTimelineUI(false);
       checkInitComplete();
-    } else if (!firstFrameLoaded) {
+    } else {
+      updateTimelineUI(false);
       updateLoadingStatus('Erreur : Aucune donnée radar disponible pour le moment.');
       setTimeout(() => {
-        elLoadingOverlay.classList.add('hidden');
+        if (loadId === currentLoadId) {
+          elLoadingOverlay.classList.add('hidden');
+        }
       }, 2000);
     }
   }
@@ -333,20 +349,20 @@
   }
 
   /**
-   * Calcul des URLs des candidats basé sur l'heure UTC actuelle - 5 minutes, arrondi à 5 minutes
+   * Calcul des URLs candidates (tranches de 15 minutes UTC, retournées du plus récent au plus ancien)
    */
-  function getRadarFileCandidates(count = 12) {
+  function getRadarFileCandidates(count = MAX_CANDIDATE_ATTEMPTS) {
     const candidates = [];
     const now = new Date();
-    
-    // Décalage de 5 mn et arrondi à la tranche de 5 mn inférieure
-    let time = new Date(now.getTime() - 5 * 60 * 1000);
-    const minutes = Math.floor(time.getUTCMinutes() / 5) * 5;
+
+    // Arrondi à la tranche de 15 minutes UTC inférieure
+    const time = new Date(now.getTime());
+    const minutes = Math.floor(time.getUTCMinutes() / FRAME_STEP_MINUTES) * FRAME_STEP_MINUTES;
     time.setUTCMinutes(minutes, 0, 0);
 
     for (let i = 0; i < count; i++) {
-      const frameTime = new Date(time.getTime() - i * 5 * 60 * 1000);
-      
+      const frameTime = new Date(time.getTime() - i * FRAME_STEP_MINUTES * 60 * 1000);
+
       const year = frameTime.getUTCFullYear();
       const month = String(frameTime.getUTCMonth() + 1).padStart(2, '0');
       const day = String(frameTime.getUTCDate()).padStart(2, '0');
@@ -361,9 +377,18 @@
       const localMins = String(frameTime.getMinutes()).padStart(2, '0');
       const timeStr = `${localHours}:${localMins}`;
 
-      // Temps relatif
+      // Temps relatif formaté en minutes / heures
       const diffMins = Math.round((now.getTime() - frameTime.getTime()) / (60 * 1000));
-      const relativeStr = diffMins === 0 ? "À l'instant" : `Il y a ${diffMins} min`;
+      let relativeStr;
+      if (diffMins <= 0) {
+        relativeStr = "À l'instant";
+      } else if (diffMins < 60) {
+        relativeStr = `Il y a ${diffMins} min`;
+      } else {
+        const h = Math.floor(diffMins / 60);
+        const m = diffMins % 60;
+        relativeStr = m === 0 ? `Il y a ${h}h` : `Il y a ${h}h${String(m).padStart(2, '0')}`;
+      }
 
       candidates.push({
         url,
@@ -373,15 +398,28 @@
       });
     }
 
-    return candidates.reverse(); // Ordre chronologique croissant
+    return candidates; // Du plus récent au plus ancien pour téléchargement séquentiel
   }
 
   function testAndPreloadImage(url) {
     return new Promise((resolve) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(true);
-      img.onerror = () => resolve(false);
+      let settled = false;
+
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
+        if (!ok) img.src = '';
+        resolve(ok);
+      };
+
+      const timer = setTimeout(() => finish(false), IMAGE_LOAD_TIMEOUT_MS);
+      img.onload = () => finish(true);
+      img.onerror = () => finish(false);
       img.src = url;
     });
   }
@@ -409,16 +447,18 @@
     if (elTimeClock) elTimeClock.textContent = frame.timeStr;
     if (elTimeRelative) elTimeRelative.textContent = frame.relativeStr;
     if (elTimelineSlider) elTimelineSlider.value = index;
+    updateActiveTick();
   }
 
   function play() {
-    if (isPlaying) return;
+    if (isPlaying || frames.length === 0) return;
     isPlaying = true;
     elPlayIcon.classList.add('hidden');
     elPauseIcon.classList.remove('hidden');
 
     const stepDuration = FRAME_INTERVAL_MS / playbackSpeed;
     playTimer = setInterval(() => {
+      if (frames.length === 0) return;
       currentIndex = (currentIndex + 1) % frames.length;
       displayFrame(currentIndex);
     }, stepDuration);
@@ -445,12 +485,14 @@
     elPlayBtn.addEventListener('click', togglePlay);
 
     elPrevBtn.addEventListener('click', () => {
+      if (frames.length === 0) return;
       pause();
       currentIndex = (currentIndex - 1 + frames.length) % frames.length;
       displayFrame(currentIndex);
     });
 
     elNextBtn.addEventListener('click', () => {
+      if (frames.length === 0) return;
       pause();
       currentIndex = (currentIndex + 1) % frames.length;
       displayFrame(currentIndex);
@@ -526,16 +568,60 @@
     });
   }
 
+  function updateTimelineUI(isLoading) {
+    const count = frames.length;
+
+    if (elTimelineSlider) {
+      // Définir max avant value pour éviter le bridage par la valeur max précédente
+      elTimelineSlider.max = Math.max(0, count - 1);
+      elTimelineSlider.value = currentIndex;
+    }
+
+    if (elSliderActiveWrapper) {
+      if (isLoading) {
+        if (count <= 1) {
+          elSliderActiveWrapper.style.width = '20px';
+        } else {
+          const ratio = Math.min(1, (count - 1) / (FRAME_COUNT - 1));
+          elSliderActiveWrapper.style.width = `calc(20px + ${ratio} * (100% - 20px))`;
+        }
+      } else {
+        elSliderActiveWrapper.style.width = count > 1 ? '100%' : '20px';
+      }
+    }
+
+    if (elLoadProgress) {
+      if (isLoading && count > 0 && count < FRAME_COUNT) {
+        elLoadProgress.textContent = `${count}/${FRAME_COUNT}`;
+        elLoadProgress.classList.remove('hidden');
+      } else {
+        elLoadProgress.classList.add('hidden');
+      }
+    }
+
+    renderSliderTicks();
+  }
+
   function renderSliderTicks() {
     const ticksContainer = document.getElementById('sliderTicks');
     if (!ticksContainer) return;
     ticksContainer.innerHTML = '';
+    ticksContainer.classList.toggle('single-tick', frames.length <= 1);
 
     frames.forEach((f, idx) => {
       const dot = document.createElement('div');
-      dot.className = 'tick-dot';
+      dot.className = idx === currentIndex ? 'tick-dot active' : 'tick-dot';
       ticksContainer.appendChild(dot);
     });
+  }
+
+  function updateActiveTick() {
+    const ticksContainer = document.getElementById('sliderTicks');
+    if (!ticksContainer) return;
+    const dots = ticksContainer.children;
+    for (let i = 0; i < dots.length; i++) {
+      dots[i].classList.toggle('active', i === currentIndex);
+    }
   }
 
 })();
